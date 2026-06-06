@@ -9,6 +9,7 @@ from app.core.errors import ApiError, ErrorCode
 from app.core.pagination import Pagination
 from app.models.auth import User
 from app.models.project import Project
+from app.repositories.auth import UserRepository
 from app.repositories.project import ProjectRepository, UserProjectRoleRepository
 from app.schemas.project import ProjectCreateReq, ProjectUpdateReq
 from app.services.audit import AuditService
@@ -19,11 +20,16 @@ from app.services.rbac import RbacService
 STATUS_PENDING = "PENDING_APPROVAL"
 
 
+def _build_user_map(users: list) -> dict[int, str]:
+    return {u.id: u.username for u in users}
+
+
 class ProjectService:
     def __init__(self, db: AsyncSession):
         self.db = db
         self.repo = ProjectRepository(db)
         self.upr_repo = UserProjectRoleRepository(db)
+        self.user_repo = UserRepository(db)
         self.rbac = RbacService(db)
         self.audit = AuditService(db)
         self.tree = TreeService(db)
@@ -34,10 +40,23 @@ class ProjectService:
             raise ApiError(ErrorCode.NOT_FOUND, "项目不存在")
         return project
 
-    async def create(self, body: ProjectCreateReq, user: User | None) -> dict:
-        await self.rbac.enforce(user, "project:create", None)
+    async def _resolve_username(self, username: str | None) -> int | None:
+        """将 username 解析为 user.id；空值返回 None，用户不存在则抛 404。"""
+        if not username or not username.strip():
+            return None
+        u = await self.user_repo.get_by_username(username.strip())
+        if not u:
+            raise ApiError(ErrorCode.USER_NOT_FOUND, f"用户 '{username}' 不存在")
+        return u.id
+
+    async def create(self, body: ProjectCreateReq, creator: User) -> dict:
+        await self.rbac.enforce(creator, "project:create", None)
         if await self.repo.exists_name(body.project_name):
             raise ApiError(ErrorCode.PROJECT_NAME_EXISTS, "项目名称已存在")
+
+        td_id = await self._resolve_username(body.td_username)
+        pd_id = await self._resolve_username(body.pd_username)
+        pcm_id = await self._resolve_username(body.pcm_username)
 
         project_uuid = uuid.uuid4().hex  # UUID32
         root_path = str(project_paths.project_root(project_uuid))
@@ -48,10 +67,10 @@ class ProjectService:
                 bid_code=body.bid_code,
                 customer_name=body.customer_name,
                 project_code=body.project_code,
-                creator_id=body.creator_id,
-                td_user_id=body.td_user_id,
-                pd_user_id=body.pd_user_id,
-                pcm_user_id=body.pcm_user_id,
+                creator_id=creator.id,
+                td_user_id=td_id,
+                pd_user_id=pd_id,
+                pcm_user_id=pcm_id,
                 status=STATUS_PENDING,
                 root_path=root_path,
             )
@@ -59,7 +78,7 @@ class ProjectService:
 
         await self.tree.create_project_skeleton(project)
         await self.audit.write(
-            user_id=body.creator_id, action="create_project", target_type="project",
+            user_id=creator.id, action="create_project", target_type="project",
             target_id=project.project_id, project_id=project.id,
         )
         return {
@@ -74,13 +93,17 @@ class ProjectService:
     ) -> tuple[list[dict], int]:
         await self.rbac.enforce(user, "project:list", None)
         projects, total = await self.repo.list_paged(status, keyword, pg)
+
+        user_ids = list({p.creator_id for p in projects if p.creator_id})
+        user_map = _build_user_map(await self.user_repo.get_by_ids(user_ids))
+
         items = [
             {
                 "id": p.id,
                 "projectId": p.project_id,
                 "projectName": p.project_name,
                 "status": p.status,
-                "creatorId": p.creator_id,
+                "creatorName": user_map.get(p.creator_id),
                 "createdAt": iso(p.created_at),
             }
             for p in projects
@@ -90,8 +113,13 @@ class ProjectService:
     async def detail(self, project_uuid: str, user: User | None) -> dict:
         project = await self.get_or_404(project_uuid)
         await self.rbac.enforce(user, "project:read", project.id)
+
+        uid_set = {project.creator_id, project.td_user_id, project.pd_user_id, project.pcm_user_id}
+        uid_set.discard(None)
+        user_map = _build_user_map(await self.user_repo.get_by_ids(list(uid_set)))
+
         members = [member_dict(r) for r in await self.upr_repo.list_members(project.id)]
-        data = project_dict(project)
+        data = project_dict(project, user_map)
         data["members"] = members
         return data
 
@@ -103,14 +131,21 @@ class ProjectService:
             if await self.repo.exists_name(body.project_name, exclude_id=project.id):
                 raise ApiError(ErrorCode.PROJECT_NAME_EXISTS, "项目名称已存在")
             project.project_name = body.project_name
-        if body.td_user_id is not None:
-            project.td_user_id = body.td_user_id
-        if body.pd_user_id is not None:
-            project.pd_user_id = body.pd_user_id
-        if body.pcm_user_id is not None:
-            project.pcm_user_id = body.pcm_user_id
+
+        # username 字段不为 None 时执行更新（空字符串表示清除）
+        if body.td_username is not None:
+            project.td_user_id = await self._resolve_username(body.td_username)
+        if body.pd_username is not None:
+            project.pd_user_id = await self._resolve_username(body.pd_username)
+        if body.pcm_username is not None:
+            project.pcm_user_id = await self._resolve_username(body.pcm_username)
+
         await self.db.flush()
-        return project_dict(project)
+
+        uid_set = {project.creator_id, project.td_user_id, project.pd_user_id, project.pcm_user_id}
+        uid_set.discard(None)
+        user_map = _build_user_map(await self.user_repo.get_by_ids(list(uid_set)))
+        return project_dict(project, user_map)
 
     async def tree_view(self, project_uuid: str) -> dict:
         project = await self.get_or_404(project_uuid)

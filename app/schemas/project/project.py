@@ -5,20 +5,19 @@ from app.schemas.base import CamelModel
 
 class ProjectCreateReq(CamelModel):
     project_name: str
-    creator_id: int
     bid_code: str | None = None
     customer_name: str | None = None
     project_code: str | None = None
-    td_user_id: int | None = None
-    pd_user_id: int | None = None
-    pcm_user_id: int | None = None
+    td_username: str | None = None
+    pd_username: str | None = None
+    pcm_username: str | None = None
 
 
 class ProjectUpdateReq(CamelModel):
     project_name: str | None = None
-    td_user_id: int | None = None
-    pd_user_id: int | None = None
-    pcm_user_id: int | None = None
+    td_username: str | None = None
+    pd_username: str | None = None
+    pcm_username: str | None = None
 
 
 class ApproveReq(CamelModel):

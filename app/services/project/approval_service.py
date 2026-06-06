@@ -6,6 +6,7 @@ from app.core.errors import ApiError, ErrorCode
 from app.core.pagination import Pagination
 from app.models.auth import User
 from app.models.project import Project
+from app.repositories.auth import UserRepository
 from app.repositories.project import ProjectRepository
 from app.schemas.project import ApproveReq, ArchiveReq, RejectReq
 from app.services.audit import AuditService
@@ -22,6 +23,7 @@ class ApprovalService:
     def __init__(self, db: AsyncSession):
         self.db = db
         self.repo = ProjectRepository(db)
+        self.user_repo = UserRepository(db)
         self.rbac = RbacService(db)
         self.audit = AuditService(db)
 
@@ -70,15 +72,33 @@ class ApprovalService:
         )
         return {"status": project.status}
 
+    async def resubmit(self, project_uuid: str, user: User) -> dict:
+        """驳回后重新提交审批：REJECTED → PENDING_APPROVAL。"""
+        project = await self._get_or_404(project_uuid)
+        if project.status != STATUS_REJECTED:
+            raise ApiError(ErrorCode.PROJECT_STATUS_INVALID, "仅已驳回的项目可重新提交")
+        project.status = STATUS_PENDING
+        await self.db.flush()
+        await self.audit.write(
+            user_id=user.id, action="resubmit_project", target_type="project",
+            target_id=project.project_id, project_id=project.id,
+        )
+        return {"status": project.status}
+
     async def pending(self, pg: Pagination, user: User) -> tuple[list[dict], int]:
         await self.rbac.require(user, "project:approve", None)
         projects, total = await self.repo.list_by_status(STATUS_PENDING, pg)
+
+        user_ids = list({p.creator_id for p in projects if p.creator_id})
+        user_map = {u.id: u.username for u in await self.user_repo.get_by_ids(user_ids)}
+
         items = [
             {
                 "id": p.id,
                 "projectId": p.project_id,
                 "projectName": p.project_name,
                 "creatorId": p.creator_id,
+                "creatorName": user_map.get(p.creator_id),
                 "createdAt": iso(p.created_at),
             }
             for p in projects

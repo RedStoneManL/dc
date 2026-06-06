@@ -1,7 +1,5 @@
 """AIDA 数据中心后端入口（FastAPI）。装配分层架构的 v1 路由。"""
 
-import logging
-
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
@@ -9,8 +7,10 @@ from fastapi.responses import JSONResponse
 
 from app.api.router import api_router
 from app.core.errors import ApiError, ErrorCode, api_error_handler
+from app.core.logging import get_logger, setup_logging
 
-logger = logging.getLogger(__name__)
+setup_logging()
+logger = get_logger(__name__)
 
 app = FastAPI(title="AIDA 数据中心", version="1.0.0", description="数据资产管理服务")
 
@@ -30,6 +30,10 @@ async def _on_api_error(request: Request, exc: ApiError):
 
 @app.exception_handler(RequestValidationError)
 async def _on_validation_error(request: Request, exc: RequestValidationError):
+    logger.warning(
+        "Validation error on %s %s: %s",
+        request.method, request.url.path, exc.errors(),
+    )
     return JSONResponse(
         status_code=400,
         content={"code": ErrorCode.BAD_REQUEST, "message": "参数错误", "data": exc.errors()},

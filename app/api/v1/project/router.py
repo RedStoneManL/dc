@@ -5,11 +5,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import current_user_optional, current_user_required
 from app.core.db import get_db
+from app.core.logging import get_logger
 from app.core.pagination import Pagination
 from app.core.response import ok, page_result
 from app.models.auth import User
 from app.schemas.project import ProjectCreateReq, ProjectUpdateReq
 from app.services.project import ProjectService
+
+logger = get_logger(__name__)
 
 router = APIRouter(prefix="/api/v1/projects", tags=["项目"])
 
@@ -18,9 +21,12 @@ router = APIRouter(prefix="/api/v1/projects", tags=["项目"])
 async def create_project(
     body: ProjectCreateReq,
     db: AsyncSession = Depends(get_db),
-    user: User | None = Depends(current_user_optional),
+    user: User = Depends(current_user_required),
 ):
-    return ok(await ProjectService(db).create(body, user), "创建成功，状态待审批")
+    logger.info("POST /projects by user=%s body=%s", user.username, body.model_dump())
+    result = await ProjectService(db).create(body, user)
+    logger.info("POST /projects success: projectId=%s", result.get("projectId"))
+    return ok(result, "创建成功，状态待审批")
 
 
 @router.get("")
@@ -52,7 +58,9 @@ async def update_project(
     db: AsyncSession = Depends(get_db),
     user: User | None = Depends(current_user_optional),
 ):
-    return ok(await ProjectService(db).update(project_uuid, body, user))
+    logger.info("PUT /projects/%s body=%s", project_uuid, body.model_dump())
+    result = await ProjectService(db).update(project_uuid, body, user)
+    return ok(result)
 
 
 @router.get("/{project_uuid}/tree")

@@ -8,7 +8,13 @@ def iso(dt):
     return dt.isoformat() if dt else None
 
 
-def project_dict(p: Project) -> dict:
+def project_dict(p: Project, user_map: dict[int, str] | None = None) -> dict:
+    """序列化项目对象。user_map 为 {user_id: username} 映射，传入时补全用户名字段。"""
+    def _name(uid: int | None) -> str | None:
+        if uid is None or not user_map:
+            return None
+        return user_map.get(uid)
+
     return {
         "id": p.id,
         "projectId": p.project_id,
@@ -18,9 +24,13 @@ def project_dict(p: Project) -> dict:
         "projectCode": p.project_code,
         "status": p.status,
         "creatorId": p.creator_id,
+        "creatorName": _name(p.creator_id),
         "tdUserId": p.td_user_id,
+        "tdName": _name(p.td_user_id),
         "pdUserId": p.pd_user_id,
+        "pdName": _name(p.pd_user_id),
         "pcmUserId": p.pcm_user_id,
+        "pcmName": _name(p.pcm_user_id),
         "rootPath": p.root_path,
         "createdAt": iso(p.created_at),
         "updatedAt": iso(p.updated_at),
