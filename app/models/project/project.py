@@ -2,7 +2,8 @@
 
 from datetime import datetime
 
-from sqlalchemy import BigInteger, ForeignKey, Index, String, text
+from sqlalchemy import BigInteger, ForeignKey, Index, Integer, String, Text, text
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.db.base import Base
@@ -24,6 +25,11 @@ class Project(Base):
     pcm_user_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("users.id"))
     status: Mapped[str] = mapped_column(String(32), nullable=False, server_default=text("'PENDING_APPROVAL'"))
     root_path: Mapped[str | None] = mapped_column(String(512))
+    stage: Mapped[str | None] = mapped_column(String(32))
+    progress: Mapped[int | None] = mapped_column(Integer, server_default=text("0"))
+    risk: Mapped[str | None] = mapped_column(String(16), server_default=text("'low'"))
+    description: Mapped[str | None] = mapped_column(Text)
+    delivery_traits: Mapped[list | None] = mapped_column(JSONB)
     created_at: Mapped[datetime] = now_column()
     updated_at: Mapped[datetime] = now_column()
 

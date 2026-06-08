@@ -30,3 +30,24 @@ class RolePermissionRepository(BaseRepository[RolePermission]):
             .where(RolePermission.role_id.in_(list(role_ids)))
         )
         return {r[0] for r in res.all()}
+
+    async def get_permissions_by_roles(self, role_ids: list[int]) -> dict[int, list[dict]]:
+        """批量查询多个角色的完整权限信息，返回 {role_id: [permission_dict]}。"""
+        if not role_ids:
+            return {}
+        res = await self.db.execute(
+            select(RolePermission.role_id, Permission)
+            .join(Permission, Permission.id == RolePermission.permission_id)
+            .where(RolePermission.role_id.in_(role_ids))
+            .order_by(RolePermission.role_id, Permission.resource_domain, Permission.id)
+        )
+        result: dict[int, list[dict]] = {rid: [] for rid in role_ids}
+        for role_id, perm in res.all():
+            result[role_id].append({
+                "id": perm.id,
+                "permissionCode": perm.permission_code,
+                "permissionName": perm.permission_name,
+                "resourceDomain": perm.resource_domain,
+                "actionType": perm.action_type,
+            })
+        return result

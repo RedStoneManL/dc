@@ -8,7 +8,7 @@ from app.constants import project_paths
 from app.core.errors import ApiError, ErrorCode
 from app.core.pagination import Pagination
 from app.models.auth import User
-from app.models.project import Project
+from app.models.project import Project, UserProjectRole
 from app.repositories.auth import UserRepository
 from app.repositories.project import ProjectRepository, UserProjectRoleRepository
 from app.schemas.project import ProjectCreateReq, ProjectUpdateReq
@@ -73,8 +73,19 @@ class ProjectService:
                 pcm_user_id=pcm_id,
                 status=STATUS_PENDING,
                 root_path=root_path,
+                stage=body.stage,
+                progress=body.progress or 0,
+                risk=body.risk or "low",
+                description=body.description,
+                delivery_traits=body.delivery_traits,
             )
         )
+
+        if body.members:
+            for m in body.members:
+                await self.upr_repo.add(
+                    UserProjectRole(user_id=m.user_id, project_id=project.id, role_id=m.role_id)
+                )
 
         await self.tree.create_project_skeleton(project)
         await self.audit.write(
@@ -94,20 +105,14 @@ class ProjectService:
         await self.rbac.enforce(user, "project:list", None)
         projects, total = await self.repo.list_paged(status, keyword, pg)
 
-        user_ids = list({p.creator_id for p in projects if p.creator_id})
-        user_map = _build_user_map(await self.user_repo.get_by_ids(user_ids))
+        uid_set: set[int] = set()
+        for p in projects:
+            for uid in (p.creator_id, p.td_user_id, p.pd_user_id, p.pcm_user_id):
+                if uid is not None:
+                    uid_set.add(uid)
+        user_map = _build_user_map(await self.user_repo.get_by_ids(list(uid_set)))
 
-        items = [
-            {
-                "id": p.id,
-                "projectId": p.project_id,
-                "projectName": p.project_name,
-                "status": p.status,
-                "creatorName": user_map.get(p.creator_id),
-                "createdAt": iso(p.created_at),
-            }
-            for p in projects
-        ]
+        items = [project_dict(p, user_map) for p in projects]
         return items, total
 
     async def detail(self, project_uuid: str, user: User | None) -> dict:
@@ -132,13 +137,17 @@ class ProjectService:
                 raise ApiError(ErrorCode.PROJECT_NAME_EXISTS, "项目名称已存在")
             project.project_name = body.project_name
 
-        # username 字段不为 None 时执行更新（空字符串表示清除）
         if body.td_username is not None:
             project.td_user_id = await self._resolve_username(body.td_username)
         if body.pd_username is not None:
             project.pd_user_id = await self._resolve_username(body.pd_username)
         if body.pcm_username is not None:
             project.pcm_user_id = await self._resolve_username(body.pcm_username)
+
+        for field in ("stage", "progress", "risk", "description", "delivery_traits"):
+            val = getattr(body, field, None)
+            if val is not None:
+                setattr(project, field, val)
 
         await self.db.flush()
 

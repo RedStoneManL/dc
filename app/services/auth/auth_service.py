@@ -1,5 +1,7 @@
 """认证与用户服务（《数据中心设计-v5》§4.3.1 - §4.3.3）。"""
 
+from datetime import datetime, timezone
+
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import ApiError, ErrorCode
@@ -32,6 +34,8 @@ class AuthService:
             raise ApiError(ErrorCode.BAD_CREDENTIALS, "账号或密码错误")
         if user.status != 1:
             raise ApiError(ErrorCode.ACCOUNT_DISABLED, "账号已禁用")
+        user.last_login_at = datetime.now(timezone.utc)
+        await self.db.flush()
         token, expires_in = create_access_token(user.id, user.username)
         return {"token": token, "expiresIn": expires_in, "userId": user.id}
 

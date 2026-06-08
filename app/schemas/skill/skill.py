@@ -7,6 +7,7 @@ class SkillCreateReq(CamelModel):
     skill_id: str
     skill_scope: str
     skill_name: str
+    description: str | None = None
     binds_module_code: str | None = None
     project_id: int | None = None
     owner_id: int | None = None

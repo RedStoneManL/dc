@@ -7,6 +7,7 @@
 
 from pathlib import Path
 
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.constants import project_paths
@@ -32,8 +33,8 @@ def node_physical_path(project_uuid: str | None, logical_path: str) -> Path:
     return project_paths.project_root(project_uuid).joinpath(*parts)
 
 
-def _serialize(node: FsNode, children: list) -> dict:
-    return {
+def _serialize(node: FsNode, children: list, file_meta: dict | None = None) -> dict:
+    d: dict = {
         "nodeId": node.id,
         "name": node.name,
         "logicalPath": node.logical_path,
@@ -45,6 +46,11 @@ def _serialize(node: FsNode, children: list) -> dict:
         "fileId": node.file_id,
         "children": children,
     }
+    if file_meta and node.file_id and node.file_id in file_meta:
+        meta = file_meta[node.file_id]
+        d["sizeBytes"] = meta.get("sizeBytes")
+        d["modified"] = meta.get("modified")
+    return d
 
 
 class TreeService:
@@ -165,6 +171,18 @@ class TreeService:
         """按 parent_id 拼树（查库，不扫盘）。project_pk=None 渲染组织资产树。"""
         nodes = await self.repo.list_by_project(project_pk)
 
+        file_ids = [n.file_id for n in nodes if n.file_id]
+        file_meta: dict[int, dict] = {}
+        if file_ids:
+            rows = (await self.db.execute(
+                select(File.id, File.size_bytes, File.updated_at).where(File.id.in_(file_ids))
+            )).all()
+            for r in rows:
+                file_meta[r.id] = {
+                    "sizeBytes": r.size_bytes,
+                    "modified": r.updated_at.isoformat() if r.updated_at else None,
+                }
+
         by_parent: dict[int | None, list[FsNode]] = {}
         for n in nodes:
             by_parent.setdefault(n.parent_id, []).append(n)
@@ -175,7 +193,7 @@ class TreeService:
         def build(parent_id: int | None) -> list[dict]:
             out = []
             for n in sorted(by_parent.get(parent_id, []), key=sort_key):
-                out.append(_serialize(n, build(n.id)))
+                out.append(_serialize(n, build(n.id), file_meta))
             return out
 
         return build(None)

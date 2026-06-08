@@ -34,10 +34,7 @@ class ModelConfigService:
         self.repo = ModelConfigRepository(db)
 
     async def list(self, enabled: bool | None, keyword: str | None) -> list[dict]:
-        return [
-            {"id": m.id, "modelCode": m.model_code, "modelName": m.model_name, "provider": m.provider, "enabled": m.enabled}
-            for m in await self.repo.list(enabled, keyword)
-        ]
+        return [_detail_dict(m) for m in await self.repo.list(enabled, keyword)]
 
     async def create(self, body: ModelConfigCreateReq) -> dict:
         if await self.repo.get_by_code(body.model_code):

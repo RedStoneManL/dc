@@ -5,12 +5,15 @@
 
 from pathlib import Path
 
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from app.constants import skill_paths
 from app.core.errors import ApiError, ErrorCode
 from app.core.pagination import Pagination
+from app.models.auth import User
 from app.models.skill import Skill, SkillVersion
 from app.repositories.skill import SkillRepository, SkillVersionRepository
 from app.schemas.skill import SkillCreateReq, SkillPublishReq
@@ -61,6 +64,14 @@ class SkillService:
         pg: Pagination,
     ) -> tuple[list[dict], int]:
         skills, total = await self.repo.list_paged(scope, project_id, module_code, status, pg)
+        owner_ids = [s.owner_id for s in skills if s.owner_id]
+        owner_map: dict[int, str] = {}
+        if owner_ids:
+            rows = (await self.db.execute(
+                select(User.id, User.username).where(User.id.in_(owner_ids))
+            )).all()
+            owner_map = {r.id: r.username for r in rows}
+
         items = [
             {
                 "skillPk": s.id,
@@ -71,6 +82,9 @@ class SkillService:
                 "currentVersion": s.current_version,
                 "status": s.status,
                 "extendsSkillId": s.extends_skill_id,
+                "ownerName": owner_map.get(s.owner_id, "") if s.owner_id else "",
+                "description": (s.manifest or {}).get("description", ""),
+                "updatedAt": s.updated_at.isoformat() if s.updated_at else None,
             }
             for s in skills
         ]
@@ -78,6 +92,10 @@ class SkillService:
 
     async def detail(self, skill_pk: int) -> dict:
         s = await self.get_or_404(skill_pk)
+        owner_name = ""
+        if s.owner_id:
+            row = (await self.db.execute(select(User.username).where(User.id == s.owner_id))).scalar()
+            owner_name = row or ""
         versions = [
             {
                 "version": v.version,
@@ -88,22 +106,28 @@ class SkillService:
             for v in await self.version_repo.list_by_skill(skill_pk)
         ]
         data = _skill_dict(s)
-        data["manifest"] = s.manifest
+        data["description"] = (s.manifest or {}).get("description", "")
+        data["ownerName"] = owner_name
+        data["updatedAt"] = s.updated_at.isoformat() if s.updated_at else None
         data["versions"] = versions
         return data
 
     async def create(self, body: SkillCreateReq, operator_id: int) -> dict:
         pkg = _skill_package_path(body.skill_scope, body.binds_module_code, body.skill_id)
+        manifest: dict = {}
+        if body.description:
+            manifest["description"] = body.description
         s = Skill(
             skill_id=body.skill_id,
             skill_scope=body.skill_scope,
             skill_name=body.skill_name,
             binds_module_code=body.binds_module_code,
             project_id=body.project_id,
-            owner_id=body.owner_id,
+            owner_id=body.owner_id or operator_id,
             extends_skill_id=body.extends_skill_id,
             status="draft",
             package_path=str(pkg),
+            manifest=manifest or None,
         )
         self.db.add(s)
         try:

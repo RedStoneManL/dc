@@ -5,7 +5,7 @@
 
 from datetime import datetime
 
-from sqlalchemy import BigInteger, ForeignKey, Index, String
+from sqlalchemy import BigInteger, ForeignKey, Index, String, Text, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.db.base import Base
@@ -31,6 +31,9 @@ class File(Base):
     source: Mapped[str | None] = mapped_column(String(16))  # auto_parse / manual
     checksum: Mapped[str | None] = mapped_column(String(128))
     uploader_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("users.id"))
+    maintainer_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("users.id"))
+    asset_status: Mapped[str | None] = mapped_column(String(16), server_default=text("'draft'"))
+    description: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = now_column()
     updated_at: Mapped[datetime] = now_column()
 
