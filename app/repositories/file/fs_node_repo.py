@@ -51,3 +51,45 @@ class FsNodeRepository(BaseRepository[FsNode]):
             )
         )
         return res.scalar_one_or_none()
+
+    async def resolve_stage_dir(
+        self,
+        project_pk: int | None,
+        module_code: str,
+        file_stage: str | None,
+    ) -> FsNode | None:
+        """按 (project, module, stage) 定位唯一的系统阶段目录节点。
+
+        flat 模块 / 组织资产传 file_stage=None，命中模块根节点。
+        """
+        cond = [
+            FsNode.module_code == module_code,
+            FsNode.node_type == "dir",
+            FsNode.is_system == True,  # noqa: E712
+        ]
+        if project_pk is None:
+            cond.append(FsNode.project_id.is_(None))
+        else:
+            cond.append(FsNode.project_id == project_pk)
+
+        if file_stage is None:
+            cond.append(FsNode.file_stage.is_(None))
+        else:
+            cond.append(FsNode.file_stage == file_stage)
+
+        res = await self.db.execute(select(FsNode).where(*cond))
+        return res.scalar_one_or_none()
+
+    async def find_by_name(self, project_pk: int | None, module_code: str, file_logical_name: str) -> FsNode | None:
+        """按资产名定位组织资产文件节点（project_pk=None）。"""
+        cond = [
+            FsNode.module_code == module_code,
+            FsNode.node_type == "file",
+            FsNode.name == file_logical_name,
+        ]
+        if project_pk is None:
+            cond.append(FsNode.project_id.is_(None))
+        else:
+            cond.append(FsNode.project_id == project_pk)
+        res = await self.db.execute(select(FsNode).where(*cond))
+        return res.scalar_one_or_none()

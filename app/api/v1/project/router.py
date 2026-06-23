@@ -3,7 +3,7 @@
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import current_user_optional, current_user_required
+from app.api.deps import current_user_optional, current_user_required, require_admin
 from app.core.db import get_db
 from app.core.logging import get_logger
 from app.core.pagination import Pagination
@@ -36,8 +36,9 @@ async def list_projects(
     page: int = Query(1, ge=1),
     pageSize: int = Query(20, ge=1, le=200),
     db: AsyncSession = Depends(get_db),
-    user: User | None = Depends(current_user_optional),
+    user: User = Depends(require_admin),
 ):
+    """列出全部项目（仅管理员）。普通用户请用 GET /projects/my。"""
     items, total = await ProjectService(db).list(status, keyword, Pagination(page, pageSize), user)
     return ok(page_result(items, total))
 
@@ -61,6 +62,15 @@ async def update_project(
     logger.info("PUT /projects/%s body=%s", project_uuid, body.model_dump())
     result = await ProjectService(db).update(project_uuid, body, user)
     return ok(result)
+
+
+@router.delete("/{project_uuid}")
+async def delete_project(
+    project_uuid: str,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(current_user_required),
+):
+    return ok(await ProjectService(db).delete(project_uuid, user))
 
 
 @router.get("/{project_uuid}/tree")

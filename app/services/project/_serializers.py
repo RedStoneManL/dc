@@ -23,6 +23,7 @@ def project_dict(p: Project, user_map: dict[int, str] | None = None) -> dict:
         "customerName": p.customer_name,
         "projectCode": p.project_code,
         "status": p.status,
+        "contractType": p.contract_type,
         "stage": p.stage,
         "progress": p.progress or 0,
         "risk": p.risk or "low",

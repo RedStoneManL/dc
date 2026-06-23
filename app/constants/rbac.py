@@ -6,6 +6,12 @@
 
 ROLE_CODE_ADMIN = "ADMIN"
 
+# 内置角色稳定码（种子创建，禁止删除）。与 app/seed/roles.py 的 ROLES 保持一致。
+BUILTIN_ROLE_CODES = frozenset({
+    ROLE_CODE_ADMIN, "TD", "PD", "PCM", "TL", "SURVEYOR",
+    "SMART_SURVEY_TL", "PLAN_DESIGN_TL", "DEVICE_INSTALL_TL", "SOFTWARE_DEPLOYMENT_TL",
+})
+
 # 文件域动作集（file:{module_code}:{action}）
 FILE_ACTIONS = ["list", "read", "upload", "download", "delete"]
 
@@ -25,3 +31,7 @@ RESOURCE_ACTIONS: dict[str, list[str]] = {
 
 def file_perm(module_code: str, action: str) -> str:
     return f"file:{module_code}:{action}"
+
+
+def module_perm(module_code: str) -> str:
+    return f"module:{module_code}"

@@ -3,6 +3,8 @@
 本期落地组织级；项目级/个人级 scope 接口可用但暂不产数据。
 """
 
+from __future__ import annotations
+
 from pathlib import Path
 
 from sqlalchemy import select
@@ -172,3 +174,21 @@ class SkillService:
         await self.version_repo.delete_by_skill(skill_pk)
         await self.db.delete(s)
         return {"deleted": True}
+
+    async def accessible_skills(self, module_codes: set[str]) -> list[dict]:
+        """返回绑定到指定模块的组织级 skill 列表。"""
+        from app.constants.modules import module_name
+        skills = await self.repo.list_org_by_modules(module_codes)
+        return [
+            {
+                "skillPk": s.id,
+                "skillId": s.skill_id,
+                "skillName": s.skill_name,
+                "scope": s.skill_scope,
+                "moduleCode": s.binds_module_code,
+                "moduleName": module_name(s.binds_module_code) or s.binds_module_code,
+                "status": s.status,
+                "currentVersion": s.current_version,
+            }
+            for s in skills
+        ]

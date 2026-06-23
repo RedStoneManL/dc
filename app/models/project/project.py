@@ -2,12 +2,15 @@
 
 from datetime import datetime
 
-from sqlalchemy import BigInteger, ForeignKey, Index, Integer, String, Text, text
+from sqlalchemy import BigInteger, CheckConstraint, ForeignKey, Index, Integer, String, Text, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
+from app.constants.project import CONTRACT_TYPES
 from app.core.db.base import Base
 from app.models._helpers import now_column
+
+_CONTRACT_TYPE_CHECK = "contract_type IN (" + ", ".join(f"'{v}'" for v in CONTRACT_TYPES) + ")"
 
 
 class Project(Base):
@@ -30,7 +33,11 @@ class Project(Base):
     risk: Mapped[str | None] = mapped_column(String(16), server_default=text("'low'"))
     description: Mapped[str | None] = mapped_column(Text)
     delivery_traits: Mapped[list | None] = mapped_column(JSONB)
+    contract_type: Mapped[str | None] = mapped_column(String(32))  # 合同类型，取值见 CONTRACT_TYPES
     created_at: Mapped[datetime] = now_column()
     updated_at: Mapped[datetime] = now_column()
 
-    __table_args__ = (Index("idx_projects_status", "status"),)
+    __table_args__ = (
+        Index("idx_projects_status", "status"),
+        CheckConstraint(_CONTRACT_TYPE_CHECK, name="ck_projects_contract_type"),
+    )

@@ -1,5 +1,7 @@
 """项目管理服务（《数据中心设计-v5》§4.3.4 - §4.3.7、§4.3.9 目录树）。"""
 
+from __future__ import annotations
+
 import uuid
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -50,7 +52,8 @@ class ProjectService:
         return u.id
 
     async def create(self, body: ProjectCreateReq, creator: User) -> dict:
-        await self.rbac.enforce(creator, "project:create", None)
+        # 任何登录用户均可创建项目（路由层 current_user_required 已要求登录）；
+        # 新建项目为 PENDING_APPROVAL，由审批环节兜底，故不再校验 project:create。
         if await self.repo.exists_name(body.project_name):
             raise ApiError(ErrorCode.PROJECT_NAME_EXISTS, "项目名称已存在")
 
@@ -73,6 +76,7 @@ class ProjectService:
                 pcm_user_id=pcm_id,
                 status=STATUS_PENDING,
                 root_path=root_path,
+                contract_type=body.contract_type,
                 stage=body.stage,
                 progress=body.progress or 0,
                 risk=body.risk or "low",
@@ -102,7 +106,7 @@ class ProjectService:
     async def list(
         self, status: str | None, keyword: str | None, pg: Pagination, user: User | None
     ) -> tuple[list[dict], int]:
-        await self.rbac.enforce(user, "project:list", None)
+        """列出全部项目（调用方须为管理员，权限由路由层 require_admin 把关）。"""
         projects, total = await self.repo.list_paged(status, keyword, pg)
 
         uid_set: set[int] = set()
@@ -144,7 +148,7 @@ class ProjectService:
         if body.pcm_username is not None:
             project.pcm_user_id = await self._resolve_username(body.pcm_username)
 
-        for field in ("stage", "progress", "risk", "description", "delivery_traits"):
+        for field in ("contract_type", "stage", "progress", "risk", "description", "delivery_traits"):
             val = getattr(body, field, None)
             if val is not None:
                 setattr(project, field, val)
@@ -155,6 +159,76 @@ class ProjectService:
         uid_set.discard(None)
         user_map = _build_user_map(await self.user_repo.get_by_ids(list(uid_set)))
         return project_dict(project, user_map)
+
+    async def list_by_username(
+        self,
+        caller: User,
+        username: str,
+        status: str | None,
+        keyword: str | None,
+        pg: Pagination,
+    ) -> tuple[list[dict], int]:
+        """按用户名查其参与的项目（GET /users/{username}/projects）。
+
+        鉴权：仅本人或管理员可查；查他人需管理员/服务账号 token。
+        """
+        target = await self.user_repo.get_by_username(username)
+        if not target:
+            raise ApiError(ErrorCode.USER_NOT_FOUND, f"用户 '{username}' 不存在")
+        if caller.id != target.id and not await self.rbac.is_admin(caller.id):
+            raise ApiError(ErrorCode.FORBIDDEN, "无权查看其他用户的项目")
+        return await self.list_my(target, status, keyword, pg)
+
+    async def list_my(
+        self, user: User, status: str | None, keyword: str | None, pg: Pagination
+    ) -> tuple[list[dict], int]:
+        """当前用户参与的项目列表（GET /projects/my）。"""
+        projects, total = await self.repo.list_for_user(user.id, status, keyword, pg)
+
+        uid_set: set[int] = set()
+        for p in projects:
+            for uid in (p.creator_id, p.td_user_id, p.pd_user_id, p.pcm_user_id):
+                if uid is not None:
+                    uid_set.add(uid)
+        user_map = _build_user_map(await self.user_repo.get_by_ids(list(uid_set)))
+
+        all_roles = await self.upr_repo.list_user_roles(user.id)
+        roles_map: dict[int, list[dict]] = {}
+        for upr, role, proj in all_roles:
+            if upr.project_id is not None:
+                roles_map.setdefault(upr.project_id, []).append(
+                    {"roleCode": role.role_code, "roleName": role.role_name}
+                )
+
+        items = []
+        for p in projects:
+            data = project_dict(p, user_map)
+            data["myRoles"] = roles_map.get(p.id, [])
+            data["canEnter"] = p.status == "APPROVED"
+            if not data["canEnter"]:
+                data["disabledReason"] = f"project status is {p.status}"
+            items.append(data)
+
+        return items, total
+
+    async def delete(self, project_uuid: str, user: User) -> dict:
+        """删除待审批项目：仅创建人、仅 PENDING_APPROVAL 状态。"""
+        project = await self.get_or_404(project_uuid)
+
+        if project.creator_id != user.id:
+            raise ApiError(ErrorCode.PROJECT_DELETE_FORBIDDEN, "仅项目创建人可删除项目")
+        if project.status != STATUS_PENDING:
+            raise ApiError(ErrorCode.PROJECT_STATUS_INVALID, "仅待审批项目可删除")
+
+        await self.upr_repo.delete_by_project(project.id)
+        await self.tree.delete_project_tree(project)
+        await self.db.delete(project)
+
+        await self.audit.write(
+            user_id=user.id, action="delete_project", target_type="project",
+            target_id=project.project_id,
+        )
+        return {"deleted": True}
 
     async def tree_view(self, project_uuid: str) -> dict:
         project = await self.get_or_404(project_uuid)

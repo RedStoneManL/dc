@@ -1,5 +1,7 @@
 """AIDA 数据中心后端入口（FastAPI）。装配分层架构的 v1 路由。"""
 
+import sys
+
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
@@ -11,6 +13,15 @@ from app.core.logging import get_logger, setup_logging
 
 setup_logging()
 logger = get_logger(__name__)
+
+# 文件系统编码自检：非 UTF-8 时中文文件名/目录名会落盘乱码（上传已做编码容错，但落盘仍依赖 locale）
+_fs_enc = sys.getfilesystemencoding()
+if _fs_enc.lower().replace("-", "") != "utf8":
+    logger.warning(
+        "文件系统编码为 %s（非 UTF-8），中文文件名/目录名可能落盘乱码；"
+        "请以 UTF-8 locale 启动服务（LANG=C.UTF-8 / LC_ALL=C.UTF-8 / PYTHONUTF8=1）",
+        _fs_enc,
+    )
 
 app = FastAPI(title="AIDA 数据中心", version="1.0.0", description="数据资产管理服务")
 

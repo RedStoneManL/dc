@@ -1,7 +1,8 @@
 """用户表数据访问。"""
 
-from sqlalchemy import select
+from sqlalchemy import func, or_, select
 
+from app.core.pagination import Pagination
 from app.models.auth import User
 from app.repositories.base import BaseRepository
 
@@ -19,3 +20,19 @@ class UserRepository(BaseRepository[User]):
             return []
         res = await self.db.execute(select(User).where(User.id.in_(ids)))
         return list(res.scalars().all())
+
+    async def list_paged(
+        self, keyword: str | None, pg: Pagination
+    ) -> tuple[list[User], int]:
+        cond = []
+        if keyword:
+            cond.append(
+                or_(User.username.ilike(f"%{keyword}%"), User.email.ilike(f"%{keyword}%"))
+            )
+        total = (
+            await self.db.execute(select(func.count()).select_from(User).where(*cond))
+        ).scalar_one()
+        res = await self.db.execute(
+            select(User).where(*cond).order_by(User.id).offset(pg.offset).limit(pg.limit)
+        )
+        return list(res.scalars().all()), total

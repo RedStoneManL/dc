@@ -138,6 +138,7 @@ class TreeService:
         flat = mod.get("flat", False)
         module_code = mod["module_code"]
         mod_lp = f"{parent_lp}/{name}" if parent_lp else name
+        is_current = phase == PHASE_CURRENT
 
         module_node = await self._add_node(
             project_pk=project.id,
@@ -149,22 +150,38 @@ class TreeService:
             logical_path=mod_lp,
         )
 
-        if phase == PHASE_CURRENT:
+        if is_current:
             storage.ensure_dir(node_physical_path(uuid, mod_lp))
-            if not flat:
-                for stage in STAGES:
-                    stage_lp = f"{mod_lp}/{stage}"
+
+        if not flat:
+            sub_dirs: dict[str, list[str]] = mod.get("sub_dirs", {})
+            for stage in STAGES:
+                stage_lp = f"{mod_lp}/{stage}"
+                stage_node = await self._add_node(
+                    project_pk=project.id,
+                    parent_id=module_node.id,
+                    name=stage,
+                    module_code=module_code,
+                    file_stage=stage,
+                    phase=phase,
+                    logical_path=stage_lp,
+                )
+                if is_current:
+                    storage.ensure_dir(node_physical_path(uuid, stage_lp))
+
+                for sub_name in sub_dirs.get(stage, []):
+                    sub_lp = f"{stage_lp}/{sub_name}"
                     await self._add_node(
                         project_pk=project.id,
-                        parent_id=module_node.id,
-                        name=stage,
+                        parent_id=stage_node.id,
+                        name=sub_name,
                         module_code=module_code,
                         file_stage=stage,
                         phase=phase,
-                        logical_path=stage_lp,
+                        logical_path=sub_lp,
                     )
-                    storage.ensure_dir(node_physical_path(uuid, stage_lp))
-        # 暂不模块：仅建库行，不 mkdir、无三层子目录
+                    if is_current:
+                        storage.ensure_dir(node_physical_path(uuid, sub_lp))
 
     # ===== 渲染 =====
     async def build_tree(self, project_pk: int | None) -> list[dict]:
@@ -208,6 +225,25 @@ class TreeService:
             result.extend(children)
             frontier = [c.id for c in children]
         return result
+
+    async def delete_project_tree(self, project: Project) -> None:
+        """删除项目的全部 fs_nodes + 关联 files 行 + 物理目录。"""
+        nodes = await self.repo.list_by_project(project.id)
+        file_ids = [n.file_id for n in nodes if n.file_id]
+
+        for n in nodes:
+            await self.db.delete(n)
+        await self.db.flush()
+
+        if file_ids:
+            for fid in file_ids:
+                f = await self.db.get(File, fid)
+                if f:
+                    storage.delete_file(Path(f.storage_path))
+                    await self.db.delete(f)
+
+        phys_root = project_paths.project_root(project.project_id)
+        storage.remove_tree(phys_root)
 
     async def delete_node_cascade(self, node: FsNode, project_uuid: str | None) -> None:
         """级联删除：先删 fs_nodes 子树，再删 files 行与物理文件，最后删物理目录。"""

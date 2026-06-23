@@ -59,5 +59,14 @@ class LocalStorageAdapter(StorageAdapter):
         if path.exists():
             shutil.rmtree(path, ignore_errors=True)
 
+    def move(self, src: Path, dst: Path) -> None:
+        if not src.exists():
+            return
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            shutil.move(str(src), str(dst))
+        except OSError as e:
+            raise ApiError(ErrorCode.SERVER_ERROR, f"存储移动失败：{e}") from e
+
     def exists(self, path: Path) -> bool:
         return path.exists()

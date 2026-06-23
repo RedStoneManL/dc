@@ -4,8 +4,10 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
+from app.core.errors import ApiError, ErrorCode
 from app.models.auth import User
 from app.models.file.file import File
+from app.repositories.auth import UserRepository
 from app.repositories.file import FileRepository
 from app.services.file.tree_service import TreeService
 
@@ -18,6 +20,7 @@ class OrgAssetService:
     def __init__(self, db: AsyncSession):
         self.db = db
         self.file_repo = FileRepository(db)
+        self.user_repo = UserRepository(db)
         self.tree = TreeService(db)
 
     async def tree_view(self) -> list[dict]:
@@ -55,21 +58,42 @@ class OrgAssetService:
             for row in rows
         ]
 
-    async def update_metadata(self, file_id: int, data: dict) -> dict | None:
-        """更新组织资产的元数据（maintainer_id / description）。"""
-        file = await self.db.get(File, file_id)
-        if file is None or file.project_id is not None:
-            return None
+    async def update_by_semantic(
+        self,
+        asset_name: str,
+        maintainer_username: str | None,
+        description: str | None,
+    ) -> dict:
+        """按资产名更新组织资产元数据（CLaw POST /org-assets/update）。"""
+        q = select(File).where(
+            File.project_id.is_(None),
+            File.file_logical_name == asset_name,
+        )
+        file = (await self.db.execute(q)).scalar_one_or_none()
+        if file is None:
+            raise ApiError(ErrorCode.FILE_NOT_FOUND, "文件不存在或不属于组织资产")
 
-        if "maintainer_id" in data:
-            file.maintainer_id = data["maintainer_id"]
-        if "description" in data:
-            file.description = data["description"]
+        if maintainer_username is not None:
+            user = await self.user_repo.get_by_username(maintainer_username)
+            if not user:
+                raise ApiError(ErrorCode.USER_NOT_FOUND, f"用户 '{maintainer_username}' 不存在")
+            file.maintainer_id = user.id
+
+        if description is not None:
+            file.description = description
 
         await self.db.flush()
         await self.db.refresh(file)
+
+        maintainer_name = None
+        if file.maintainer_id:
+            m = await self.db.get(User, file.maintainer_id)
+            maintainer_name = m.username if m else None
+
         return {
             "fileId": file.id,
+            "assetName": file.file_logical_name,
+            "maintainerUsername": maintainer_name,
             "description": file.description,
-            "maintainerId": file.maintainer_id,
+            "updatedAt": _iso(file.updated_at),
         }

@@ -32,3 +32,11 @@ class SkillRepository(BaseRepository[Skill]):
             select(Skill).where(*cond).order_by(Skill.id).offset(pg.offset).limit(pg.limit)
         )
         return list(res.scalars().all()), total
+
+    async def list_org_by_modules(self, module_codes: set[str]) -> list[Skill]:
+        """查询绑定到指定模块的组织级 skill。"""
+        if not module_codes:
+            return []
+        cond = [Skill.skill_scope == "org", Skill.binds_module_code.in_(list(module_codes))]
+        res = await self.db.execute(select(Skill).where(*cond).order_by(Skill.id))
+        return list(res.scalars().all())

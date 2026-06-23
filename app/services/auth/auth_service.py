@@ -39,6 +39,44 @@ class AuthService:
         token, expires_in = create_access_token(user.id, user.username)
         return {"token": token, "expiresIn": expires_in, "userId": user.id}
 
+    async def login_with_context(self, body: LoginReq) -> dict:
+        """外部服务登录：返回 accessToken + 用户完整授权上下文（globalRoles, permissions）。"""
+        user = await self.user_repo.get_by_username(body.username)
+        if not user or not verify_password(body.password, user.password_hash):
+            raise ApiError(ErrorCode.BAD_CREDENTIALS, "invalid username or password")
+        if user.status != 1:
+            raise ApiError(ErrorCode.ACCOUNT_DISABLED, "user disabled")
+        user.last_login_at = datetime.now(timezone.utc)
+        await self.db.flush()
+        token, _ = create_access_token(user.id, user.username)
+
+        rows = await self.upr_repo.list_user_roles(user.id)
+        global_roles: list[dict] = []
+        role_ids: set[int] = set()
+        for upr, role, project in rows:
+            role_ids.add(role.id)
+            if upr.project_id is None:
+                global_roles.append({"roleCode": role.role_code, "roleName": role.role_name})
+
+        permissions: list[str] = []
+        if role_ids:
+            codes = await self.rbac.role_perm_repo.get_permission_codes(role_ids)
+            permissions = sorted(codes)
+
+        return {
+            "accessToken": token,
+            "tokenType": "Bearer",
+            "user": {
+                "userId": str(user.id),
+                "username": user.username,
+                "displayName": user.username,
+                "email": user.email,
+                "status": user.status,
+                "globalRoles": global_roles,
+                "permissions": permissions,
+            },
+        }
+
     async def delete_user(self, operator: User, user_id: int) -> dict:
         if operator.id == user_id:
             raise ApiError(ErrorCode.CANNOT_DELETE_SELF, "不能删除自身账号")

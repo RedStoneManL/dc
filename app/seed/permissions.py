@@ -3,7 +3,7 @@
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.constants.modules import ALL_MODULE_CODES, module_name
-from app.constants.rbac import FILE_ACTIONS, RESOURCE_ACTIONS, file_perm
+from app.constants.rbac import FILE_ACTIONS, RESOURCE_ACTIONS, file_perm, module_perm
 from app.models.rbac import Permission
 from app.repositories.rbac import PermissionRepository
 
@@ -15,6 +15,9 @@ def all_permission_specs() -> list[tuple[str, str, str, str]]:
         cn = module_name(code) or code
         for action in FILE_ACTIONS:
             specs.append((file_perm(code, action), f"{cn}-{action}", code, action))
+    for code in ALL_MODULE_CODES:
+        cn = module_name(code) or code
+        specs.append((module_perm(code), f"{cn}-访问", "module", code))
     for domain, actions in RESOURCE_ACTIONS.items():
         for action in actions:
             specs.append((f"{domain}:{action}", f"{domain}-{action}", domain, action))

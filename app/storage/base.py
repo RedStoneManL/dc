@@ -31,5 +31,9 @@ class StorageAdapter(ABC):
         """递归删除目录，幂等。"""
 
     @abstractmethod
+    def move(self, src: Path, dst: Path) -> None:
+        """移动/重命名文件或目录（dst 不存在时等价于重命名）。"""
+
+    @abstractmethod
     def exists(self, path: Path) -> bool:
         ...

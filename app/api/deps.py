@@ -69,3 +69,13 @@ def require_permission(code: str):
         return user
 
     return _checker
+
+
+async def require_admin(
+    user: User = Depends(current_user_required),
+    db: AsyncSession = Depends(get_db),
+) -> User:
+    """仅全局管理员可访问；非管理员返回 403。"""
+    if not await RbacService(db).is_admin(user.id):
+        raise ApiError(ErrorCode.FORBIDDEN, "仅管理员可访问")
+    return user

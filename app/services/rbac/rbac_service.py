@@ -45,3 +45,15 @@ class RbacService:
         """强制鉴权：必须有权限，否则 403。"""
         if not await self.has_permission(user.id, code, project_pk):
             raise ApiError(ErrorCode.FORBIDDEN, f"无权限：{code}")
+
+    async def get_accessible_modules(self, user_id: int) -> set[str]:
+        """跨项目合并该用户所有角色授予的 module:{code} 权限，返回模块码集合。"""
+        if await self.is_admin(user_id):
+            from app.constants.modules import ALL_MODULE_CODES
+            return set(ALL_MODULE_CODES)
+        role_ids = await self.upr_repo.get_all_role_ids(user_id)
+        if not role_ids:
+            return set()
+        codes = await self.role_perm_repo.get_permission_codes(role_ids)
+        prefix = "module:"
+        return {c[len(prefix):] for c in codes if c.startswith(prefix)}

@@ -34,7 +34,7 @@ class ModelConfigService:
         self.repo = ModelConfigRepository(db)
 
     async def list(self, enabled: bool | None, keyword: str | None) -> list[dict]:
-        return [_detail_dict(m) for m in await self.repo.list(enabled, keyword)]
+        return [_detail_dict(m, mask=False) for m in await self.repo.list(enabled, keyword)]
 
     async def create(self, body: ModelConfigCreateReq) -> dict:
         if await self.repo.get_by_code(body.model_code):
@@ -51,7 +51,7 @@ class ModelConfigService:
                 enabled=body.enabled if body.enabled is not None else True,
             )
         )
-        return _detail_dict(m)
+        return _detail_dict(m, mask=False)
 
     async def update(self, model_config_id: int, body: ModelConfigUpdateReq) -> dict:
         m = await self.repo.get(model_config_id)
@@ -62,7 +62,7 @@ class ModelConfigService:
             if val is not None:
                 setattr(m, field, val)
         await self.db.flush()
-        return _detail_dict(m)
+        return _detail_dict(m, mask=False)
 
     async def delete(self, model_config_id: int) -> dict:
         m = await self.repo.get(model_config_id)
