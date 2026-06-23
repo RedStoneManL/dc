@@ -394,7 +394,7 @@ function OrgAssetDrawer({ a, onClose, onDelete }) {
           else toast('删除功能未就绪，请刷新页面后重试', 'error');
         }}>删除</Btn>
         <Btn variant="primary" icon="download" onClick={() => {
-          const url = a.fileId ? DCServer.fileDownloadUrl(a.fileId) : DCServer.orgFileUrl(a.pathKey || a.name);
+          const url = DCServer.orgFileUrl(a.pathKey || a.name);
           if (url) window.open(url, '_blank');
           else toast('下载失败：未连接服务器', 'error');
         }}>下载文件</Btn>

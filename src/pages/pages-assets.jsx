@@ -163,7 +163,15 @@ const DCServer = (function () {
 
   // ---- 目录树映射与路径解析（后端 nodeId/fileId ↔ 前端路径）----
   function mapNode(n) {
-    const node = { name: n.name, type: n.type === 'file' ? 'file' : 'dir', nodeId: n.nodeId, fileId: n.fileId || null };
+    const node = {
+      name: n.name,
+      type: n.type === 'file' ? 'file' : 'dir',
+      nodeId: n.nodeId,
+      fileId: n.fileId || null,
+      moduleCode: n.moduleCode || null,
+      fileStage: n.fileStage || null,
+      logicalPath: n.logicalPath || '',
+    };
     if (node.type === 'file') {
       if (n.sizeBytes != null) node.size = Number(n.sizeBytes) || 0;
       if (n.modified) node.modified = String(n.modified).slice(0, 16).replace('T', ' ');
@@ -189,6 +197,41 @@ const DCServer = (function () {
       cur = next;
     }
     return cur;
+  }
+
+  // 路径 → 节点链（含 root），用于把"路径"拆解为后端语义参数（moduleCode/fileStage/folderSubPath）
+  function chainByPath(root, path) {
+    if (!root) return null;
+    const chain = [root];
+    for (const seg of String(path || '').split('/').filter(Boolean)) {
+      const next = (chain[chain.length - 1].children || []).find(c => c.name === seg);
+      if (!next) return null;
+      chain.push(next);
+    }
+    return chain;
+  }
+
+  // 由节点链（末节点为目标目录）算出语义定位：阶段根（或模块根）之后的相对路径即 folderSubPath
+  function folderLocator(chain) {
+    const target = chain[chain.length - 1];
+    const moduleCode = target.moduleCode || 'org-assets';
+    const fileStage = target.fileStage || null;
+    const baseIdx = fileStage
+      ? chain.findIndex(n => n.fileStage)
+      : chain.findIndex(n => n.moduleCode);
+    const subSegs = baseIdx >= 0 ? chain.slice(baseIdx + 1).map(n => n.name) : [];
+    return { moduleCode, fileStage, folderSubPath: subSegs.join('/') };
+  }
+
+  // 拼接语义下载地址（GET /files/download，查询参数自动编码）
+  function buildDownloadUrl({ projectId, moduleCode, fileStage, folderSubPath, fileName }) {
+    const qs = new URLSearchParams();
+    if (projectId) qs.set('projectId', projectId);
+    qs.set('moduleCode', moduleCode);
+    if (fileStage) qs.set('fileStage', fileStage);
+    if (folderSubPath) qs.set('folderSubPath', folderSubPath);
+    qs.set('fileName', fileName);
+    return cfg.baseUrl.replace(/\/+$/, '') + '/api/v1/files/download?' + qs.toString();
   }
 
   function treeHasNodeIds(root) {
@@ -228,7 +271,7 @@ const DCServer = (function () {
       return await fetchProjectTree(projectId);
     } catch (e) {
       if (!serverProjectList.length) {
-        const d = await apiFetch('/api/v1/projects?page=1&pageSize=200');
+        const d = await apiFetch('/api/v1/projects/my?page=1&pageSize=200');
         const list = (d && d.list) || [];
         serverProjectList = list.map(it => ({
           id: it.projectId,
@@ -246,7 +289,7 @@ const DCServer = (function () {
   async function ensureServerProjectList() {
     if (!serverProjectList.length) {
       try {
-        const d = await apiFetch('/api/v1/projects?page=1&pageSize=200');
+        const d = await apiFetch('/api/v1/projects/my?page=1&pageSize=200');
         const list = (d && d.list) || [];
         serverProjectList = list.map(it => ({
           id: it.projectId,
@@ -312,7 +355,7 @@ const DCServer = (function () {
 
     // ===== 读：项目 / 存储 / 目录树 =====
     async listProjects() {
-      const d = await apiFetch('/api/v1/projects?page=1&pageSize=200');
+      const d = await apiFetch('/api/v1/projects/my?page=1&pageSize=200');
       const list = (d && d.list) || [];
       serverProjectList = list.map(it => ({
         id: it.projectId,
@@ -322,6 +365,7 @@ const DCServer = (function () {
         bidCode: it.bidCode || '',
         customerName: it.customerName || '',
         status: it.status,
+        contractType: it.contractType || '',
         stage: it.stage || '',
         progress: it.progress || 0,
         risk: it.risk || 'low',
@@ -331,10 +375,39 @@ const DCServer = (function () {
         pdName: it.pdName || '',
         pcmName: it.pcmName || '',
         rootPath: it.rootPath || '',
+        creatorId: it.creatorId || null,
         createdAt: it.createdAt,
         updatedAt: it.updatedAt,
       }));
       return serverProjectList;
+    },
+    // 管理员"项目管理"用：列全部项目（GET /projects，仅管理员可调）。
+    // 不写 serverProjectList（那是文件操作用的"我的项目"映射，保持只含本人项目）。
+    async listAllProjects() {
+      const d = await apiFetch('/api/v1/projects?page=1&pageSize=200');
+      const list = (d && d.list) || [];
+      return list.map(it => ({
+        id: it.projectId,
+        _pk: it.id,
+        name: it.projectName,
+        projectCode: it.projectCode || '',
+        bidCode: it.bidCode || '',
+        customerName: it.customerName || '',
+        status: it.status,
+        contractType: it.contractType || '',
+        stage: it.stage || '',
+        progress: it.progress || 0,
+        risk: it.risk || 'low',
+        description: it.description || '',
+        deliveryTraits: it.deliveryTraits || [],
+        tdName: it.tdName || '',
+        pdName: it.pdName || '',
+        pcmName: it.pcmName || '',
+        rootPath: it.rootPath || '',
+        creatorId: it.creatorId || null,
+        createdAt: it.createdAt,
+        updatedAt: it.updatedAt,
+      }));
     },
     async getStorageStats() {
       const d = await apiFetch('/api/v1/storage');
@@ -360,52 +433,97 @@ const DCServer = (function () {
       return { tree: root, rootPath: (d && d.rootPath) || '' };
     },
 
-    // ===== 写：项目目录（路径 → nodeId）=====
+    // ===== 写：项目目录（路径 → 语义参数）=====
     async mkdir(projectId, dirPath, name) {
       await ensureProjectTree(projectId);
-      const parent = resolveByPath(treeCache.proj[projectId], dirPath);
-      if (!parent || parent.nodeId == null) {
-        return { ok: false, error: '无法定位父目录（请先刷新目录）' };
-      }
-      return toResult(apiFetch('/api/v1/directories', { method: 'POST', jsonBody: { parentNodeId: parent.nodeId, name } }));
+      const chain = chainByPath(treeCache.proj[projectId], dirPath);
+      if (!chain) return { ok: false, error: '无法定位父目录（请先刷新目录）' };
+      const loc = folderLocator(chain);
+      return toResult(apiFetch('/api/v1/directories/create', {
+        method: 'POST',
+        jsonBody: {
+          projectId: resolveServerProjectId(projectId),
+          moduleCode: loc.moduleCode,
+          fileStage: loc.fileStage,
+          folderSubPath: loc.folderSubPath,
+          directoryName: name,
+        },
+      }));
     },
     async rename(projectId, path, newName) {
       await fetchProjectTree(projectId);
-      const node = resolveByPath(treeCache.proj[projectId], path);
-      if (!node) return { ok: false, error: '无法定位目标（请先刷新目录）' };
-      if (node.type === 'file') {
-        if (node.fileId == null) return { ok: false, error: '文件未登记，无法重命名' };
-        return toResult(apiFetch('/api/v1/files/' + node.fileId, { method: 'PUT', jsonBody: { name: newName } }));
+      const chain = chainByPath(treeCache.proj[projectId], path);
+      if (!chain || chain.length < 2) return { ok: false, error: '无法定位目标（请先刷新目录）' };
+      const target = chain[chain.length - 1];
+      const apiId = resolveServerProjectId(projectId);
+      if (target.type === 'file') {
+        const loc = folderLocator(chain.slice(0, -1));
+        return toResult(apiFetch('/api/v1/files/rename', {
+          method: 'POST',
+          jsonBody: { projectId: apiId, moduleCode: loc.moduleCode, fileStage: loc.fileStage, folderSubPath: loc.folderSubPath, fileName: target.name, newName },
+        }));
       }
-      if (node.nodeId == null) return { ok: false, error: '该目录禁止重命名' };
-      return toResult(apiFetch('/api/v1/directories/' + node.nodeId, { method: 'PUT', jsonBody: { name: newName } }));
+      const loc = folderLocator(chain);
+      return toResult(apiFetch('/api/v1/directories/rename', {
+        method: 'POST',
+        jsonBody: { projectId: apiId, moduleCode: loc.moduleCode, fileStage: loc.fileStage, folderSubPath: loc.folderSubPath, newName },
+      }));
     },
     async remove(projectId, path) {
       await fetchProjectTree(projectId);
-      const node = resolveByPath(treeCache.proj[projectId], path);
-      if (!node) return { ok: false, error: '无法定位目标（请先刷新目录）' };
-      if (node.type === 'file') {
-        if (node.fileId == null) return { ok: false, error: '文件未登记，无法删除' };
-        return toResult(apiFetch('/api/v1/files/' + node.fileId, { method: 'DELETE' }));
+      const chain = chainByPath(treeCache.proj[projectId], path);
+      if (!chain || chain.length < 2) return { ok: false, error: '无法定位目标（请先刷新目录）' };
+      const target = chain[chain.length - 1];
+      const apiId = resolveServerProjectId(projectId);
+      if (target.type === 'file') {
+        const loc = folderLocator(chain.slice(0, -1));
+        return toResult(apiFetch('/api/v1/files/delete', {
+          method: 'POST',
+          jsonBody: { projectId: apiId, moduleCode: loc.moduleCode, fileStage: loc.fileStage, folderSubPath: loc.folderSubPath, fileName: target.name },
+        }));
       }
-      if (node.nodeId == null) return { ok: false, error: '该目录禁止删除' };
-      return toResult(apiFetch('/api/v1/directories/' + node.nodeId, { method: 'DELETE' }));
+      const loc = folderLocator(chain);
+      return toResult(apiFetch('/api/v1/directories/delete', {
+        method: 'POST',
+        jsonBody: { projectId: apiId, moduleCode: loc.moduleCode, fileStage: loc.fileStage, folderSubPath: loc.folderSubPath },
+      }));
     },
     async upload(projectId, dirPath, name, contentBase64) {
       await ensureProjectTree(projectId);
-      const parent = resolveByPath(treeCache.proj[projectId], dirPath);
-      if (!parent || parent.nodeId == null) {
-        return { ok: false, error: '无法定位上传目录（请进入具体文件夹后再上传，勿在项目根目录上传）' };
-      }
+      const chain = chainByPath(treeCache.proj[projectId], dirPath);
+      if (!chain) return { ok: false, error: '无法定位上传目录（请进入具体文件夹后再上传，勿在项目根目录上传）' };
+      const loc = folderLocator(chain);
       const form = new FormData();
       form.append('file', b64ToBlob(contentBase64, name), name);
-      form.append('targetNodeId', String(parent.nodeId));
+      form.append('projectId', resolveServerProjectId(projectId));
+      form.append('moduleCode', loc.moduleCode);
+      if (loc.fileStage) form.append('fileStage', loc.fileStage);
+      if (loc.folderSubPath) form.append('folderSubPath', loc.folderSubPath);
       return toResult(apiFetch('/api/v1/files/upload', { method: 'POST', form }));
     },
     fileUrl(projectId, path) {
-      const node = resolveByPath(treeCache.proj[projectId], path);
-      if (!node || node.type !== 'file' || node.fileId == null) return null;
-      return cfg.baseUrl.replace(/\/+$/, '') + '/api/v1/files/' + node.fileId + '/download';
+      const chain = chainByPath(treeCache.proj[projectId], path);
+      if (!chain || chain.length < 2) return null;
+      const target = chain[chain.length - 1];
+      if (target.type !== 'file') return null;
+      const loc = folderLocator(chain.slice(0, -1));
+      return buildDownloadUrl({ projectId: resolveServerProjectId(projectId), moduleCode: loc.moduleCode, fileStage: loc.fileStage, folderSubPath: loc.folderSubPath, fileName: target.name });
+    },
+
+    async syncDisk(projectId, dirPath) {
+      const apiId = resolveServerProjectId(projectId);
+      const body = { projectId: apiId, recursive: true };
+      if (dirPath) {
+        await ensureProjectTree(projectId);
+        const chain = chainByPath(treeCache.proj[projectId], dirPath);
+        if (chain) {
+          const loc = folderLocator(chain);
+          body.moduleCode = loc.moduleCode;
+          body.fileStage = loc.fileStage;
+          body.folderSubPath = loc.folderSubPath;
+        }
+      }
+      return toResult(apiFetch('/api/v1/files/sync', { method: 'POST', jsonBody: body }));
     },
 
     // ===== 项目增删改 =====
@@ -414,6 +532,9 @@ const DCServer = (function () {
     },
     updateProject(id, body) {
       return toResult(apiFetch('/api/v1/projects/' + encodeURIComponent(id), { method: 'PUT', jsonBody: body }));
+    },
+    deleteProject(id) {
+      return toResult(apiFetch('/api/v1/projects/' + encodeURIComponent(id), { method: 'DELETE' }));
     },
     archiveProject(id) {
       return toResult(apiFetch('/api/v1/projects/' + encodeURIComponent(id) + '/archive', {
@@ -460,56 +581,86 @@ const DCServer = (function () {
       return { list: (d && d.list) || [], total: (d && d.total) || 0 };
     },
 
-    // ===== 组织资产（路径 → nodeId / fileId）=====
+    // ===== 组织资产（路径 → 语义参数；moduleCode 固定 org-assets，无 projectId）=====
     async orgMkdir(path, name) {
       await ensureOrgTree();
-      const parent = resolveByPath(treeCache.org, path);
-      if (!parent || parent.nodeId == null) {
-        return { ok: false, error: '无法定位父目录（请先刷新目录）' };
-      }
-      return toResult(apiFetch('/api/v1/directories', { method: 'POST', jsonBody: { parentNodeId: parent.nodeId, name } }));
+      const chain = chainByPath(treeCache.org, path);
+      if (!chain) return { ok: false, error: '无法定位父目录（请先刷新目录）' };
+      const loc = folderLocator(chain);
+      return toResult(apiFetch('/api/v1/directories/create', {
+        method: 'POST',
+        jsonBody: { moduleCode: loc.moduleCode, fileStage: loc.fileStage, folderSubPath: loc.folderSubPath, directoryName: name },
+      }));
     },
     async orgRename(path, newName) {
       await fetchOrgTree();
-      const node = resolveByPath(treeCache.org, path);
-      if (!node) return { ok: false, error: '无法定位目标（请先刷新目录）' };
-      if (node.type === 'file') {
-        if (node.fileId == null) return { ok: false, error: '文件未登记，无法重命名' };
-        return toResult(apiFetch('/api/v1/files/' + node.fileId, { method: 'PUT', jsonBody: { name: newName } }));
+      const chain = chainByPath(treeCache.org, path);
+      if (!chain || chain.length < 2) return { ok: false, error: '无法定位目标（请先刷新目录）' };
+      const target = chain[chain.length - 1];
+      if (target.type === 'file') {
+        const loc = folderLocator(chain.slice(0, -1));
+        return toResult(apiFetch('/api/v1/files/rename', {
+          method: 'POST',
+          jsonBody: { moduleCode: loc.moduleCode, fileStage: loc.fileStage, folderSubPath: loc.folderSubPath, fileName: target.name, newName },
+        }));
       }
-      if (node.nodeId == null) return { ok: false, error: '该目录禁止重命名' };
-      return toResult(apiFetch('/api/v1/directories/' + node.nodeId, { method: 'PUT', jsonBody: { name: newName } }));
+      const loc = folderLocator(chain);
+      return toResult(apiFetch('/api/v1/directories/rename', {
+        method: 'POST',
+        jsonBody: { moduleCode: loc.moduleCode, fileStage: loc.fileStage, folderSubPath: loc.folderSubPath, newName },
+      }));
     },
     async orgRemove(path) {
       await fetchOrgTree();
-      const node = resolveByPath(treeCache.org, path);
-      if (!node) return { ok: false, error: '无法定位目标（请先刷新目录）' };
-      if (node.type === 'file') {
-        if (node.fileId == null) return { ok: false, error: '文件未登记，无法删除' };
-        return toResult(apiFetch('/api/v1/files/' + node.fileId, { method: 'DELETE' }));
+      const chain = chainByPath(treeCache.org, path);
+      if (!chain || chain.length < 2) return { ok: false, error: '无法定位目标（请先刷新目录）' };
+      const target = chain[chain.length - 1];
+      if (target.type === 'file') {
+        const loc = folderLocator(chain.slice(0, -1));
+        return toResult(apiFetch('/api/v1/files/delete', {
+          method: 'POST',
+          jsonBody: { moduleCode: loc.moduleCode, fileStage: loc.fileStage, folderSubPath: loc.folderSubPath, fileName: target.name },
+        }));
       }
-      if (node.nodeId == null) return { ok: false, error: '该目录禁止删除' };
-      return toResult(apiFetch('/api/v1/directories/' + node.nodeId, { method: 'DELETE' }));
+      const loc = folderLocator(chain);
+      return toResult(apiFetch('/api/v1/directories/delete', {
+        method: 'POST',
+        jsonBody: { moduleCode: loc.moduleCode, fileStage: loc.fileStage, folderSubPath: loc.folderSubPath },
+      }));
     },
     async orgUpload(path, name, contentBase64) {
       await ensureOrgTree();
-      const parent = resolveByPath(treeCache.org, path);
-      if (!parent || parent.nodeId == null) {
-        return { ok: false, error: '无法定位上传目录（请先刷新目录）' };
-      }
+      const chain = chainByPath(treeCache.org, path);
+      if (!chain) return { ok: false, error: '无法定位上传目录（请先刷新目录）' };
+      const loc = folderLocator(chain);
       const form = new FormData();
       form.append('file', b64ToBlob(contentBase64, name), name);
-      form.append('targetNodeId', String(parent.nodeId));
+      form.append('moduleCode', loc.moduleCode);
+      if (loc.folderSubPath) form.append('folderSubPath', loc.folderSubPath);
       return toResult(apiFetch('/api/v1/files/upload', { method: 'POST', form }));
     },
+    // 组织资产 moduleCode 固定，路径即 folderSubPath+fileName，无需目录树即可拼地址
     orgFileUrl(path) {
-      const node = resolveByPath(treeCache.org, path);
-      if (!node || node.type !== 'file' || node.fileId == null) return null;
-      return cfg.baseUrl.replace(/\/+$/, '') + '/api/v1/files/' + node.fileId + '/download';
+      const parts = String(path || '').split('/').filter(Boolean);
+      if (!parts.length) return null;
+      const fileName = parts[parts.length - 1];
+      const folderSubPath = parts.slice(0, -1).join('/');
+      return buildDownloadUrl({ moduleCode: 'org-assets', folderSubPath, fileName });
     },
-    fileDownloadUrl(fileId) {
-      if (!fileId) return null;
-      return cfg.baseUrl.replace(/\/+$/, '') + '/api/v1/files/' + fileId + '/download';
+
+    // ===== 用户查询（对接 /api/v1/users，PD/TD/管理员可访问）=====
+    async listUsers(params) {
+      const qs = new URLSearchParams();
+      if (params?.keyword) qs.set('keyword', params.keyword);
+      qs.set('page', String(params?.page || 1));
+      qs.set('pageSize', String(params?.pageSize || 100));
+      const suffix = qs.toString() ? '?' + qs.toString() : '';
+      const d = await apiFetch('/api/v1/users' + suffix);
+      return { list: (d && d.list) || [], total: (d && d.total) || 0 };
+    },
+    async getAccessibleSkills(username) {
+      const d = await apiFetch('/api/v1/users/' + encodeURIComponent(username) + '/accessible-skills');
+      return d || { accessibleModules: [], skills: [], total: 0 };
     },
 
     // ===== 配置中心：人员管理（对接 /api/v1/user-mgmt）=====
@@ -604,8 +755,15 @@ const DCServer = (function () {
         };
       });
     },
-    async updateOrgAsset(fileId, body) {
-      return toResult(apiFetch('/api/v1/org-assets/' + fileId, { method: 'PUT', jsonBody: body }));
+    async updateOrgAsset(assetName, body) {
+      return toResult(apiFetch('/api/v1/org-assets/update', {
+        method: 'POST',
+        jsonBody: {
+          assetName,
+          maintainerUsername: (body && body.maintainerUsername) || null,
+          description: (body && body.description) || null,
+        },
+      }));
     },
     // Skill 列表 GET /api/v1/skills?scope=...
     async listSkills(scope, projectId) {
@@ -709,6 +867,7 @@ const DCServer = (function () {
         description: r.description || '',
         userCount: r.userCount || 0,
         permissions: r.permissions || [],
+        modules: r.modules || [],
       }));
     },
     async createRole(body) {
@@ -970,6 +1129,28 @@ const ProjectFS = (function () {
     upload(projectId, dirPath, file) {
       const r = base.upload(projectId, dirPath, file);
       return withServerAsync(r, projectId, () => DCServer.upload(projectId, dirPath, file.name, file.contentBase64 || ''), '上传');
+    },
+    async syncDisk(projectId, dirPath) {
+      if (!DCServer.enabled()) return { ok: false, error: '服务器未连接' };
+      inflight++;
+      try {
+        const res = await DCServer.syncDisk(projectId, dirPath);
+        if (res.ok) {
+          delete cache[projectId];
+          await reload(projectId);
+          const n = res.data?.synced || 0;
+          if (n > 0) toast(`同步完成，新增 ${n} 个文件`, 'success');
+          else toast('磁盘无新增文件', 'info');
+        } else {
+          toast(`同步失败：${res.error}`, 'error');
+        }
+        return res;
+      } catch (e) {
+        toast(`同步失败：${e.message || '连接服务器出错'}`, 'error');
+        return { ok: false, error: e.message };
+      } finally {
+        inflight--;
+      }
     },
 
     // 应用启动时预热：先同步 PRJ↔UUID，再拉取服务器目录树

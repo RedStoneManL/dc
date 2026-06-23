@@ -524,7 +524,7 @@ function PersonFormModal({ person, onSubmit, onClose }) {
 
 /* ============ 项目配置（纯 API 驱动，对接 /api/v1/projects + /api/v1/projects/{uuid}/members）============ */
 
-function PageProjectConfig() {
+function PageProjectList() {
   const [projects, setProjects] = useState([]);
   const [personnel, setPersonnel] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -533,7 +533,8 @@ function PageProjectConfig() {
   const [members, setMembers] = useState([]);
   const [membersLoading, setMembersLoading] = useState(false);
   const [editing, setEditing] = useState(null);
-  const [deleting, setDeleting] = useState(null);
+  const [creating, setCreating] = useState(false);
+  const [archiving, setArchiving] = useState(null);
   const [removing, setRemoving] = useState(null);
   const [adding, setAdding] = useState(false);
   const [roles, setRoles] = useState([]);
@@ -542,13 +543,20 @@ function PageProjectConfig() {
 
   const refresh = () => {
     setLoading(true);
-    return Promise.all([
-      window.DCServer.listProjects(),
-      window.DCServer.listUserMgmt(),
-    ]).then(([projList, peopleList]) => {
-      setProjects(projList || []);
-      setPersonnel((peopleList || []).map(mapUserFromApi));
-    }).catch(e => toast('加载项目列表失败：' + e.message, 'error'))
+    const me = window.DCServer.getCurrentUser();
+    // 管理员看全部项目；普通用户只看自己参与的
+    const projP = me && me.isAdmin ? window.DCServer.listAllProjects() : window.DCServer.listProjects();
+    // 优先用 /api/v1/users（PD/TD/管理员可访问），失败时降级至 user-mgmt（仅管理员）
+    window.DCServer.listUsers()
+      .then(r => setPersonnel((r.list || []).map(mapUserFromApi)))
+      .catch(() =>
+        window.DCServer.listUserMgmt()
+          .then(list => setPersonnel((list || []).map(mapUserFromApi)))
+          .catch(() => setPersonnel([]))
+      );
+    return projP
+      .then(projList => setProjects(projList || []))
+      .catch(e => toast('加载项目列表失败：' + e.message, 'error'))
       .finally(() => setLoading(false));
   };
   useEffect(() => { refresh(); }, []);
@@ -580,6 +588,7 @@ function PageProjectConfig() {
     if (!editing) return false;
     const serverBody = {};
     if (form.projectName.trim() !== editing.name) serverBody.projectName = form.projectName.trim();
+    if (form.contractType && form.contractType !== editing.contractType) serverBody.contractType = form.contractType;
     if (form.pdUsername !== undefined) serverBody.pdUsername = form.pdUsername || '';
     if (form.tdUsername !== undefined) serverBody.tdUsername = form.tdUsername || '';
     if (form.pcmUsername !== undefined) serverBody.pcmUsername = form.pcmUsername || '';
@@ -591,10 +600,45 @@ function PageProjectConfig() {
     await refresh();
   };
 
+  const createProject = async form => {
+    const body = { projectName: form.projectName.trim(), contractType: form.contractType };
+    if (form.projectCode && form.projectCode.trim()) body.projectCode = form.projectCode.trim();
+    if (form.bidCode && form.bidCode.trim()) body.bidCode = form.bidCode.trim();
+    if (form.customerName && form.customerName.trim()) body.customerName = form.customerName.trim();
+    if (form.pdUsername) body.pdUsername = form.pdUsername;
+    if (form.tdUsername) body.tdUsername = form.tdUsername;
+    if (form.pcmUsername) body.pcmUsername = form.pcmUsername;
+    if (form.description && form.description.trim()) body.description = form.description.trim();
+    const res = await window.DCServer.createProject(body);
+    if (!res.ok) { toast('新建失败：' + res.error, 'error'); return false; }
+    toast('项目已创建，状态待审批');
+    setCreating(false);
+    await refresh();
+  };
+
+  const archiveProject = async p => {
+    const res = await window.DCServer.archiveProject(p.id);
+    if (!res.ok) { toast('归档失败：' + res.error, 'error'); return; }
+    toast('项目已归档');
+    setArchiving(null);
+    setSelId(null);
+    await refresh();
+  };
+
+  const resubmitProject = async p => {
+    const res = await window.DCServer.resubmitProject(p.id);
+    if (!res.ok) { toast('重新提交失败：' + res.error, 'error'); return; }
+    toast('已重新提交审批');
+    setSelId(null);
+    await refresh();
+  };
+
+  const [deleting, setDeleting] = useState(null);
+
   const deleteProject = async p => {
-    const res = await window.DCServer.deleteProject(p.id, { name: p.name });
+    const res = await window.DCServer.deleteProject(p.id);
     if (!res.ok) { toast('删除失败：' + res.error, 'error'); return; }
-    toast('项目已删除');
+    toast(`项目「${p.name}」已删除`);
     setDeleting(null);
     setSelId(null);
     await refresh();
@@ -637,12 +681,15 @@ function PageProjectConfig() {
 
   return (
     <div className="page">
-      <PageHeader eyebrow="配置中心 · 项目" eyebrowIcon="folders" title="项目配置"
-        actions={<Btn icon="folders" sm onClick={() => { if (window.setPage) window.setPage('assets'); else toast('请从左侧进入项目资产', 'info'); }}>打开项目资产</Btn>} />
+      <PageHeader eyebrow="项目管理 · 项目" eyebrowIcon="folders" title="项目列表"
+        actions={<React.Fragment>
+          <Btn icon="folders" sm onClick={() => { location.hash = 'assets'; }}>打开项目资产</Btn>
+          <Btn variant="primary" icon="plus" sm onClick={() => setCreating(true)}>新建项目</Btn>
+        </React.Fragment>} />
       <div className="kpi-grid kpi-grid-sm" style={{ gridTemplateColumns: 'repeat(3, 1fr)' }}>
         <KPI label="项目总数" value={projects.length} icon="folders" />
-        <KPI label="审批中" value={statusCounts['PENDING_APPROVAL'] || 0} icon="alert" />
-        <KPI label="已激活" value={statusCounts['ACTIVE'] || 0} icon="checkCircle" />
+        <KPI label="待审批" value={statusCounts['PENDING_APPROVAL'] || 0} icon="alert" />
+        <KPI label="已审批" value={statusCounts['APPROVED'] || 0} icon="checkCircle" />
       </div>
       <div className="toolbar">
         <SearchInline value={q} onChange={setQ} placeholder="搜索项目名 / 编码 / PD / TD…" width={280} />
@@ -681,13 +728,28 @@ function PageProjectConfig() {
 
       {liveSel && <Drawer title={liveSel.name} sub={liveSel.projectCode ? '编码 ' + liveSel.projectCode : ''}
         onClose={() => { setSelId(null); setMembers([]); }}
-        foot={<React.Fragment>
-          <Btn onClick={() => { setSelId(null); setMembers([]); }}>关闭</Btn>
-          <Btn variant="danger" icon="trash" onClick={() => { setSelId(null); setDeleting(liveSel); }}>删除</Btn>
-          <Btn variant="primary" icon="edit" onClick={() => { setSelId(null); setEditing(liveSel); }}>编辑</Btn>
-        </React.Fragment>}>
+        foot={(() => {
+          const me = window.DCServer.getCurrentUser();
+          const canDelete = liveSel.status === 'PENDING_APPROVAL' && me && liveSel.creatorId === me.userId;
+          return (
+            <React.Fragment>
+              <Btn onClick={() => { setSelId(null); setMembers([]); }}>关闭</Btn>
+              {canDelete && (
+                <Btn variant="danger" icon="trash" onClick={() => setDeleting(liveSel)}>删除项目</Btn>
+              )}
+              {liveSel.status === 'REJECTED' && (
+                <Btn icon="refresh" onClick={() => resubmitProject(liveSel)}>重新提交</Btn>
+              )}
+              {liveSel.status === 'APPROVED' && (
+                <Btn variant="danger" icon="archive" onClick={() => { setSelId(null); setArchiving(liveSel); }}>归档</Btn>
+              )}
+              <Btn variant="primary" icon="edit" onClick={() => { setSelId(null); setEditing(liveSel); }}>编辑</Btn>
+            </React.Fragment>
+          );
+        })()}>
         <div className="sec-title">项目信息</div>
         <dl className="dl person-info-dl">
+          <dt>合同类型</dt><dd>{liveSel.contractType || '—'}</dd>
           <dt>项目编码</dt><dd className="mono">{liveSel.projectCode || '—'}</dd>
           <dt>投标编码</dt><dd className="mono">{liveSel.bidCode || '—'}</dd>
           <dt>客户名称</dt><dd>{liveSel.customerName || '—'}</dd>
@@ -719,16 +781,19 @@ function PageProjectConfig() {
         </div>
       </Drawer>}
 
+      {creating && <ProjectCreateModal peopleOptions={peopleOptions}
+        onSubmit={createProject} onClose={() => setCreating(false)} />}
+
       {editing && <ProjectEditModal project={editing} peopleOptions={peopleOptions}
         onSubmit={saveProject} onClose={() => setEditing(null)} />}
 
-      {deleting && (
-        <Modal title="确认删除项目" icon="alert" onClose={() => setDeleting(null)} width={420}
+      {archiving && (
+        <Modal title="确认归档项目" icon="archive" onClose={() => setArchiving(null)} width={420}
           foot={<React.Fragment>
-            <Btn onClick={() => setDeleting(null)}>取消</Btn>
-            <Btn variant="danger" icon="trash" onClick={() => deleteProject(deleting)}>确认删除</Btn>
+            <Btn onClick={() => setArchiving(null)}>取消</Btn>
+            <Btn variant="danger" icon="archive" onClick={() => archiveProject(archiving)}>确认归档</Btn>
           </React.Fragment>}>
-          <p className="vs-body" style={{ margin: 0 }}>确定要删除项目「{deleting.name}」吗？将同时删除目录与文件，无法恢复。</p>
+          <p className="vs-body" style={{ margin: 0 }}>确定要归档项目「{archiving.name}」吗？归档后项目转为只读、不再参与日常流转（目录与文件保留）。</p>
         </Modal>
       )}
 
@@ -742,6 +807,16 @@ function PageProjectConfig() {
         </Modal>
       )}
 
+      {deleting && (
+        <Modal title="删除项目" icon="trash" onClose={() => setDeleting(null)} width={420}
+          foot={<React.Fragment>
+            <Btn onClick={() => setDeleting(null)}>取消</Btn>
+            <Btn variant="danger" icon="trash" onClick={() => deleteProject(deleting)}>确认删除</Btn>
+          </React.Fragment>}>
+          <p className="vs-body" style={{ margin: 0 }}>确定删除项目「{deleting.name}」？该操作不可恢复，项目目录及所有文件将一并删除。</p>
+        </Modal>
+      )}
+
       {adding && liveSel && <AddMemberModal peopleOptions={peopleOptions} roles={roles}
         onSubmit={submitAddMember} onClose={() => setAdding(false)} />}
     </div>
@@ -751,6 +826,7 @@ function PageProjectConfig() {
 function ProjectEditModal({ project, peopleOptions, onSubmit, onClose }) {
   const [form, setForm] = useState(() => ({
     projectName: project.name || '',
+    contractType: project.contractType || '',
     projectCode: project.projectCode || '',
     pdUsername: project.pdName || '',
     tdUsername: project.tdName || '',
@@ -781,6 +857,14 @@ function ProjectEditModal({ project, peopleOptions, onSubmit, onClose }) {
           {errors.projectName && <div className="field-error">{errors.projectName}</div>}
         </div>
         <div className="form-field full">
+          <label className="field-label">合同类型</label>
+          <select className="select" value={form.contractType} onChange={e => set('contractType', e.target.value)}>
+            <option value="">未设置</option>
+            <option value="预销售合同">预销售合同</option>
+            <option value="标准合同">标准合同</option>
+          </select>
+        </div>
+        <div className="form-field full">
           <label className="field-label">项目编码</label>
           <input className="input readonly" value={form.projectCode} readOnly />
         </div>
@@ -795,6 +879,78 @@ function ProjectEditModal({ project, peopleOptions, onSubmit, onClose }) {
         <div className="form-field">
           <label className="field-label">项目 PCM</label>
           <SearchSelect value={form.pcmUsername} options={usernames} placeholder="搜索人员…" onChange={v => set('pcmUsername', v)} />
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+function ProjectCreateModal({ peopleOptions, onSubmit, onClose }) {
+  const [form, setForm] = useState({
+    projectName: '', contractType: '', projectCode: '', bidCode: '', customerName: '',
+    pdUsername: '', tdUsername: '', pcmUsername: '', description: '',
+  });
+  const [errors, setErrors] = useState({});
+  const set = (k, v) => { setForm(s => ({ ...s, [k]: v })); setErrors(e => (e[k] ? { ...e, [k]: undefined } : e)); };
+  const usernames = useMemo(() => peopleOptions.map(p => p.label), [peopleOptions]);
+
+  const submit = async () => {
+    const errs = {};
+    if (!form.projectName.trim()) errs.projectName = '请填写项目名称';
+    if (!form.contractType) errs.contractType = '请选择合同类型';
+    if (Object.keys(errs).length) { setErrors(errs); return; }
+    const ok = await onSubmit(form);
+    if (ok !== false) onClose();
+  };
+
+  return (
+    <Modal title="新建项目" icon="plus" onClose={onClose} width={520}
+      foot={<React.Fragment>
+        <Btn onClick={onClose}>取消</Btn>
+        <Btn variant="primary" icon="check" onClick={submit}>创建</Btn>
+      </React.Fragment>}>
+      <div className="form-grid">
+        <div className="form-field full">
+          <label className="field-label">项目名称<span className="req">*</span></label>
+          <input className="input" value={form.projectName} onChange={e => set('projectName', e.target.value)} />
+          {errors.projectName && <div className="field-error">{errors.projectName}</div>}
+        </div>
+        <div className="form-field full">
+          <label className="field-label">合同类型<span className="req">*</span></label>
+          <select className="select" value={form.contractType} onChange={e => set('contractType', e.target.value)}>
+            <option value="">请选择…</option>
+            <option value="预销售合同">预销售合同</option>
+            <option value="标准合同">标准合同</option>
+          </select>
+          {errors.contractType && <div className="field-error">{errors.contractType}</div>}
+        </div>
+        <div className="form-field">
+          <label className="field-label">项目编码</label>
+          <input className="input" value={form.projectCode} onChange={e => set('projectCode', e.target.value)} />
+        </div>
+        <div className="form-field">
+          <label className="field-label">投标编码</label>
+          <input className="input" value={form.bidCode} onChange={e => set('bidCode', e.target.value)} />
+        </div>
+        <div className="form-field full">
+          <label className="field-label">客户名称</label>
+          <input className="input" value={form.customerName} onChange={e => set('customerName', e.target.value)} />
+        </div>
+        <div className="form-field">
+          <label className="field-label">项目 PD</label>
+          <SearchSelect value={form.pdUsername} options={usernames} placeholder="搜索人员…" onChange={v => set('pdUsername', v)} />
+        </div>
+        <div className="form-field">
+          <label className="field-label">项目 TD</label>
+          <SearchSelect value={form.tdUsername} options={usernames} placeholder="搜索人员…" onChange={v => set('tdUsername', v)} />
+        </div>
+        <div className="form-field">
+          <label className="field-label">项目 PCM</label>
+          <SearchSelect value={form.pcmUsername} options={usernames} placeholder="搜索人员…" onChange={v => set('pcmUsername', v)} />
+        </div>
+        <div className="form-field full">
+          <label className="field-label">项目描述</label>
+          <textarea className="input" rows={3} value={form.description} onChange={e => set('description', e.target.value)} />
         </div>
       </div>
     </Modal>
@@ -1097,5 +1253,5 @@ function ModelFormModal({ title, submitLabel, model, onSubmit, onClose }) {
 
 window.PageRoles = PageRoles;
 window.PagePeople = PagePeople;
-window.PageProjectConfig = PageProjectConfig;
+window.PageProjectList = PageProjectList;
 window.PageModels = PageModels;

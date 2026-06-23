@@ -2,7 +2,7 @@
 import React from 'react';
 import { createRoot } from 'react-dom/client';
 const { useState, useEffect, useMemo, useRef } = React;
-const { Avatar, AvatarStack, avColor, avColorsForList, Status, IconTile, KPI, Bar, PageHeader, SearchInline, Seg, Pills, Btn, DataTable, Drawer, Card, useFilter, STATUS_MAP, RoleTag, PersonRole, formatFileSize, fileTypeIcon, DirBreadcrumb, DirTreeNode, AssetDirExplorer, FSCommandLog, makeDirMutator, toast, Modal, FormModal, FormField, SearchSelect, SearchMultiSelect, CheckboxGroup, TagsInput, ConfirmModal, maskSecret, Icon, FileTypeIcon, OrgFormatIcon, resolveOrgAssetFormat, resolveFileFormat, FILE_TYPE_STYLES, DCServer, PageAssets, PageOrgAssets, PageSkillOrg, PageSkillProject, PageSkillPersonal, PageSkillFusion, PageBrain, PageDora, PageLineage, PageRoles, PagePeople, PageProjectConfig, PageModels, PageApproval, PageOps } = window;
+const { Avatar, AvatarStack, avColor, avColorsForList, Status, IconTile, KPI, Bar, PageHeader, SearchInline, Seg, Pills, Btn, DataTable, Drawer, Card, useFilter, STATUS_MAP, RoleTag, PersonRole, formatFileSize, fileTypeIcon, DirBreadcrumb, DirTreeNode, AssetDirExplorer, FSCommandLog, makeDirMutator, toast, Modal, FormModal, FormField, SearchSelect, SearchMultiSelect, CheckboxGroup, TagsInput, ConfirmModal, maskSecret, Icon, FileTypeIcon, OrgFormatIcon, resolveOrgAssetFormat, resolveFileFormat, FILE_TYPE_STYLES, DCServer, PageAssets, PageOrgAssets, PageSkillOrg, PageSkillProject, PageSkillPersonal, PageSkillFusion, PageBrain, PageDora, PageLineage, PageRoles, PagePeople, PageProjectList, PageModels, PageApproval, PageOps } = window;
 /* === Vite/ESM 兼容桥接（自动注入·结束）：从 window 读取跨文件共享符号 === */
 
 /* app.jsx — 应用外壳：深色侧栏导航 + 顶栏 + 路由 */
@@ -10,6 +10,11 @@ const { Avatar, AvatarStack, avColor, avColorsForList, Status, IconTile, KPI, Ba
 const NAV = [
   { type: 'item', id: 'org-assets', label: '组织资产', icon: 'building' },
   { type: 'item', id: 'assets', label: '项目资产', icon: 'folders' },
+  { type: 'group', id: 'project-mgmt', label: '项目管理', icon: 'folders',
+    children: [
+      { id: 'project-list', label: '项目列表', icon: 'folders' },
+      { id: 'approval', label: '项目审批', icon: 'clipboardCheck' },
+    ] },
   { type: 'group', id: 'skill', label: 'Skill 中心', icon: 'zap',
     children: [
       { id: 'skill-org', label: '组织 Skill', icon: 'building' },
@@ -27,10 +32,8 @@ const NAV = [
     children: [
       { id: 'roles', label: '角色配置', icon: 'shield' },
       { id: 'people', label: '人员配置', icon: 'users' },
-      { id: 'project-config', label: '项目配置', icon: 'folders' },
       { id: 'models', label: '模型配置', icon: 'cpu' },
     ] },
-  { type: 'item', id: 'approval', label: '项目审批', icon: 'clipboardCheck' },
   { type: 'item', id: 'ops', label: '运维中心', icon: 'activity' },
 ];
 
@@ -46,9 +49,9 @@ const CRUMBS = {
   lineage: ['本体中心', '数据血缘'],
   roles: ['配置中心', '角色配置'],
   people: ['配置中心', '人员配置'],
-  'project-config': ['配置中心', '项目配置'],
   models: ['配置中心', '模型配置'],
-  approval: ['项目审批'],
+  'project-list': ['项目管理', '项目列表'],
+  approval: ['项目管理', '项目审批'],
   ops: ['运维中心'],
 };
 
@@ -64,8 +67,8 @@ const PAGES = {
   lineage: () => <PageLineage />,
   roles: () => <PageRoles />,
   people: () => <PagePeople />,
-  'project-config': () => <PageProjectConfig />,
   models: () => <PageModels />,
+  'project-list': () => <PageProjectList />,
   approval: () => <PageApproval />,
   ops: () => <PageOps />,
 };

@@ -1026,6 +1026,12 @@ function AssetDirExplorer({ fs, entityId, header, refreshLabel = '目录已刷�
       if (n) { afterMutate(); toast(`已上传 ${n} 个文件`); }
     });
   };
+  const [syncing, setSyncing] = useState(false);
+  const doSyncDisk = async () => {
+    if (syncing || typeof fs.syncDisk !== 'function') return;
+    setSyncing(true);
+    try { await fs.syncDisk(entityId, currentPath); afterMutate(); } finally { setSyncing(false); }
+  };
   const fileColumns = [
     { key: 'name', label: '名称', render: r => (
       <div className="cell-main">
@@ -1106,6 +1112,7 @@ function AssetDirExplorer({ fs, entityId, header, refreshLabel = '目录已刷�
                 <span className="tb-spacer grow" />
                 <button className="dir-inline-act" onClick={() => setModal({ type: 'mkdir' })}><Icon name="folderPlus" size={13} /> 新建文件夹</button>
                 <button className="dir-inline-act" onClick={() => fileInputRef.current && fileInputRef.current.click()}><Icon name="upload" size={13} /> 上传文件</button>
+                {typeof fs.syncDisk === 'function' && <button className="dir-inline-act" disabled={syncing} onClick={doSyncDisk}><Icon name="refresh" size={13} /> {syncing ? '同步中…' : '同步磁盘文件'}</button>}
               </React.Fragment>}
             </div>
             <DataTable

@@ -185,8 +185,31 @@ function useSkillOps(scope, projects, onChanged) {
 /* ============ 组织 Skill ============ */
 function PageSkillOrg() {
   const [skills, setSkills] = useState([]);
+  const [accessibleModules, setAccessibleModules] = useState(null); // null = 未加载，[] = 无限制（管理员）
   const [rows, q, setQ] = useFilter(skills, ['name', 'id', 'maintainer', 'module']);
-  const refreshList = () => { DCServer.listSkills('org').then(setSkills).catch(() => {}); };
+
+  const refreshList = () => {
+    const me = DCServer.getCurrentUser();
+    if (!me) { DCServer.listSkills('org').then(setSkills).catch(() => {}); return; }
+    if (me.isAdmin) {
+      setAccessibleModules([]);
+      DCServer.listSkills('org').then(setSkills).catch(() => {});
+    } else {
+      DCServer.getAccessibleSkills(me.username)
+        .then(r => {
+          const codes = new Set((r.accessibleModules || []).map(m => m.moduleCode));
+          setAccessibleModules([...codes]);
+          DCServer.listSkills('org').then(all => {
+            setSkills((all || []).filter(s => !s.module || codes.has(s.module)));
+          }).catch(() => {});
+        })
+        .catch(() => {
+          setAccessibleModules([]);
+          DCServer.listSkills('org').then(setSkills).catch(() => {});
+        });
+    }
+  };
+
   useEffect(() => { refreshList(); }, []);
   const { ops, openUpload, openDetail, renderActions } = useSkillOps('org', [], refreshList);
 
